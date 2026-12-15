@@ -140,7 +140,7 @@ export default function PurchasesPage() {
       </Card>
       <Modal open={open} onClose={() => setOpen(false)} title={editing ? "Edit Purchase Order" : "New Purchase Order"} sub="Receiving an order adds its items into stock automatically." wide>
         <form onSubmit={save} className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <QuickAddSelect
               label="Supplier"
               required
@@ -154,7 +154,6 @@ export default function PurchasesPage() {
             />
             <Field label="Order Date"><Input type="date" value={form.order_date} onChange={(e) => setForm({ ...form, order_date: e.target.value })} /></Field>
             <Field label="Status"><Select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option>Pending</option><option>Approved</option><option>Received</option><option>Cancelled</option></Select></Field>
-            <Field label="Amount Paid (PKR)"><Input type="number" step="any" min="0" value={form.amount_paid} onChange={(e) => setForm({ ...form, amount_paid: e.target.value })} placeholder="0.00" /></Field>
           </div>
           <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
             <p className="mb-3 text-sm font-semibold">Order Items</p>
@@ -176,10 +175,35 @@ export default function PurchasesPage() {
             </div>
             {lines.length === 0 ? <p className="py-4 text-center text-[13px] text-slate-400">No items added yet. Select a product and click Add.</p> : (
               <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
-                {lines.map((l, i) => <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"><span className="min-w-0 flex-1 truncate font-medium text-slate-700 dark:text-slate-200">{l.product_name}</span><span className="tnum text-slate-500">{n(l.qty)} × {money(l.unit_cost)}</span><span className="tnum font-semibold">{money(n(l.qty) * n(l.unit_cost))}</span><button type="button" onClick={() => setLines(lines.filter((_, j) => j !== i))} className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500"><Trash2 className="h-4 w-4" /></button></li>)}
+                {lines.map((l, i) => (
+                  <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <span className="min-w-[140px] flex-1 truncate font-medium text-slate-700 dark:text-slate-200">{l.product_name}</span>
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <span>Qty:</span>
+                      <Input type="number" step="any" min="0.01" value={l.qty} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} className="!h-7 !w-16 px-1.5 text-right text-xs" />
+                      <span>× Cost:</span>
+                      <Input type="number" step="any" min="0" value={l.unit_cost} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, unit_cost: e.target.value } : x))} className="!h-7 !w-22 px-1.5 text-right text-xs" />
+                    </div>
+                    <span className="tnum w-24 text-right font-semibold">{money(n(l.qty) * n(l.unit_cost))}</span>
+                    <button type="button" onClick={() => setLines(lines.filter((_, j) => j !== i))} className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500"><Trash2 className="h-4 w-4" /></button>
+                  </li>
+                ))}
               </ul>
             )}
-            <div className="mt-3 flex justify-between border-t border-dashed border-slate-200 pt-3 text-sm font-bold dark:border-slate-700"><span>Total Amount</span><span className="tnum">{money(total)}</span></div>
+            <div className="mt-3 space-y-2 border-t border-dashed border-slate-200 pt-3 text-sm dark:border-slate-700">
+              <div className="flex justify-between font-bold"><span>Total Bill Amount</span><span className="tnum">{money(total)}</span></div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <span>Paid Now (PKR, optional — 0 for credit)</span>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => setForm({ ...form, amount_paid: String(round2(total)) })} className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">Pay Full</button>
+                  <Input type="number" step="any" min="0" value={form.amount_paid} onChange={(e) => setForm({ ...form, amount_paid: e.target.value })} placeholder="0.00" className="!h-8 !w-28 text-right text-xs font-semibold" />
+                </div>
+              </div>
+              <div className="flex justify-between text-xs font-semibold">
+                <span className="text-slate-500">Remaining Payable (Due)</span>
+                <span className="tnum text-red-600">{money(Math.max(0, round2(total - n(form.amount_paid))))}</span>
+              </div>
+            </div>
           </div>
           <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? "Saving…" : editing ? "Save Changes" : "Create Purchase Order"}</Button></div>
         </form>
