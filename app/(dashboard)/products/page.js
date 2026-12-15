@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, Boxes, Package, Pencil, Plus, Search, Trash2, TrendingUp, Wand2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { logAudit, useTable } from "@/lib/data";
+import { addLots, getLots, saveLots } from "@/lib/fifo";
 import { money, n } from "@/lib/utils";
 import { Badge, Button, Card, DataTable, Field, Input, Modal, PageHeader, SchemaBanner, Select, StatCard, Textarea, useToast } from "@/components/ui";
 import QuickAddSelect from "@/components/QuickAddSelect";
@@ -43,7 +44,11 @@ export default function ProductsPage() {
     const { data, error } = editing ? await sb.from("products").update(values).eq("id", editing.id).select().single() : await sb.from("products").insert(values).select().single();
     setSaving(false);
     if (error) return toast(error.message, "error");
-    if (!editing && n(form.stock) > 0) await sb.from("stock_movements").insert({ product_id: data.id, type: "Opening Stock", qty: n(form.stock), ref: data.sku });
+    if (!editing && n(form.stock) > 0) {
+      await sb.from("stock_movements").insert({ product_id: data.id, type: "Opening Stock", qty: n(form.stock), ref: data.sku });
+      const lots = await getLots();
+      await saveLots(addLots(lots, [{ product_id: data.id, ref: data.sku, unit_cost: n(form.cost), qty: n(form.stock) }]));
+    }
     await logAudit(editing ? "Update" : "Create", `Product: ${data.name} (${data.sku})`);
     toast(`Product ${editing ? "updated" : "saved"}.`); setOpen(false); prodQ.reload();
   }

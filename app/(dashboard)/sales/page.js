@@ -4,6 +4,7 @@ import Link from "next/link";
 import { CircleDollarSign, Download, Eye, FileText, Percent, Printer, ShoppingCart, Trash2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { logAudit, useTable } from "@/lib/data";
+import { getLots, restoreFifo, saveLots } from "@/lib/fifo";
 import { downloadCSV, fmtDate, money, n } from "@/lib/utils";
 import { useBranch } from "@/components/Shell";
 import { Button, Card, DataTable, Input, PageHeader, SchemaBanner, Select, StatCard, statusBadge, useToast } from "@/components/ui";
@@ -42,12 +43,15 @@ export default function SalesPage() {
     if (!confirm(`Delete invoice ${s.invoice_no}? Sold stock will be restored automatically.`)) return;
     const sb = supabase(); if (!sb) return;
     const { data: items } = await sb.from("sale_items").select("*").eq("sale_id", s.id);
+    let lots = await getLots();
     for (const i of items || []) {
       if (!i.product_id) continue;
       const { data: p } = await sb.from("products").select("stock").eq("id", i.product_id).single();
       if (p) await sb.from("products").update({ stock: n(p.stock) + n(i.qty) }).eq("id", i.product_id);
+      lots = restoreFifo(lots, i.product_id, n(i.qty), n(i.cost), `Void: ${s.invoice_no}`);
       await sb.from("stock_movements").insert({ product_id: i.product_id, branch_id: s.branch_id, type: "Sale Void", qty: n(i.qty), ref: s.invoice_no });
     }
+    if ((items || []).length) await saveLots(lots);
     await sb.from("sale_items").delete().eq("sale_id", s.id);
     const { error } = await sb.from("sales").delete().eq("id", s.id);
     if (error) return toast(error.message, "error");

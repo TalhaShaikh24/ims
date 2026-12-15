@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { CircleDollarSign, ClipboardList, PackageCheck, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { logAudit, useTable } from "@/lib/data";
+import { addLots, ensureProductLot, getLots, reversePurchaseLots, saveLots } from "@/lib/fifo";
 import { docNo, fmtDate, money, n, round2 } from "@/lib/utils";
 import { useBranch } from "@/components/Shell";
 import { Button, Card, DataTable, Field, Input, Modal, PageHeader, SchemaBanner, Select, StatCard, statusBadge, useToast } from "@/components/ui";
@@ -45,12 +46,25 @@ export default function PurchasesPage() {
 
   async function receiveStock(po, items) {
     const sb = supabase(); if (!sb) return;
+    let lots = await getLots();
+    const newLots = [];
     for (const i of items) {
       if (!i.product_id) continue;
-      const { data: p } = await sb.from("products").select("stock").eq("id", i.product_id).single();
-      if (p) await sb.from("products").update({ stock: n(p.stock) + n(i.qty) }).eq("id", i.product_id);
+      const { data: p } = await sb.from("products").select("*").eq("id", i.product_id).single();
+      if (p) {
+        lots = ensureProductLot(lots, p);
+        await sb.from("products").update({ stock: n(p.stock) + n(i.qty) }).eq("id", i.product_id);
+      }
+      newLots.push({
+        product_id: i.product_id,
+        ref: po.po_no,
+        unit_cost: n(i.unit_cost),
+        qty: n(i.qty),
+        created_at: po.order_date ? new Date(po.order_date).toISOString() : new Date().toISOString(),
+      });
       await sb.from("stock_movements").insert({ product_id: i.product_id, branch_id: po.branch_id, type: "Purchase", qty: n(i.qty), ref: po.po_no });
     }
+    if (newLots.length) await saveLots(addLots(lots, newLots));
   }
 
   async function save(e) {
@@ -90,6 +104,8 @@ export default function PurchasesPage() {
         if (prod) await sb.from("products").update({ stock: Math.max(0, n(prod.stock) - n(i.qty)) }).eq("id", i.product_id);
         await sb.from("stock_movements").insert({ product_id: i.product_id, branch_id: p.branch_id, type: "Purchase Void", qty: -n(i.qty), ref: p.po_no });
       }
+      const lots = await getLots();
+      await saveLots(reversePurchaseLots(lots, p.po_no, items || []));
     }
     await sb.from("purchase_items").delete().eq("purchase_id", p.id);
     const { error } = await sb.from("purchases").delete().eq("id", p.id);

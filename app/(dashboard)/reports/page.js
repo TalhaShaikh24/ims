@@ -1,7 +1,8 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { useTable } from "@/lib/data";
+import { buildLotSummary, getLots } from "@/lib/fifo";
 import { downloadCSV, money, n } from "@/lib/utils";
 import { Button, Card, DataTable, PageHeader, SchemaBanner, Select, StatCard } from "@/components/ui";
 import { CircleDollarSign, FileText, TrendingUp, Landmark } from "lucide-react";
@@ -20,6 +21,9 @@ export default function ReportsPage() {
   const supQ = useTable("suppliers");
   const poQ = useTable("purchases");
   const expQ = useTable("expenses");
+  const [lots, setLots] = useState([]);
+  useEffect(() => { getLots().then(setLots); }, []);
+  const lotMap = useMemo(() => buildLotSummary(lots), [lots]);
 
   const r = useMemo(() => {
     const days = preset === "7d" ? 7 : preset === "month" ? 30 : preset === "all" ? 36500 : 30;
@@ -129,12 +133,12 @@ export default function ReportsPage() {
         { label: "Product", render: (p) => <span className="font-medium text-slate-800 dark:text-slate-100">{p.name}</span> },
         { label: "SKU", render: (p) => <span className="font-mono text-[13px]">{p.sku}</span> },
         { label: "Stock", align: "center", render: (p) => n(p.stock) },
-        { label: "Unit Cost", align: "right", render: (p) => money(p.cost) },
-        { label: "Total Cost", align: "right", render: (p) => money(n(p.stock) * n(p.cost)) },
+        { label: "Unit Cost", align: "right", render: (p) => { const lm = lotMap.get(p.id); return money(lm && lm.qty > 0 ? lm.value / lm.qty : p.cost); } },
+        { label: "Total Cost", align: "right", render: (p) => money(lotMap.get(p.id)?.value ?? n(p.stock) * n(p.cost)) },
         { label: "Retail Price", align: "right", render: (p) => money(p.price) },
         { label: "Total Retail", align: "right", render: (p) => money(n(p.stock) * n(p.price)) },
       ]} />
-        <p className="border-t border-slate-100 px-4 py-3 text-right text-sm font-semibold dark:border-slate-800">Total cost value: {money(prodQ.rows.reduce((a, p) => a + n(p.stock) * n(p.cost), 0))} — computed as stock × unit cost for every row.</p>
+        <p className="border-t border-slate-100 px-4 py-3 text-right text-sm font-semibold dark:border-slate-800">Total cost value (FIFO): {money(prodQ.rows.reduce((a, p) => a + (lotMap.get(p.id)?.value ?? n(p.stock) * n(p.cost)), 0))}</p>
       </Card>}
 
       {tab === "Expenses" && <Card><DataTable rows={r.expByCat.map((x, i) => ({ ...x, id: i }))} loading={expQ.loading} columns={[

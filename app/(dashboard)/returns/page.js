@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { CircleDollarSign, Plus, RotateCcw, Trash2, Undo2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { logAudit, useTable } from "@/lib/data";
+import { getLots, restoreFifo, saveLots } from "@/lib/fifo";
 import { docNo, fmtDate, money, n } from "@/lib/utils";
 import { Button, Card, DataTable, Field, Input, Modal, PageHeader, SchemaBanner, Select, StatCard, statusBadge, Textarea, useToast } from "@/components/ui";
 
@@ -37,12 +38,15 @@ export default function ReturnsPage() {
     if (error) { setSaving(false); return toast(error.message, "error"); }
     await sb.from("sales").update({ status: "Refunded" }).eq("id", sale.id);
     const { data: items } = await sb.from("sale_items").select("*").eq("sale_id", sale.id);
+    let lots = await getLots();
     for (const i of items || []) {
       if (!i.product_id) continue;
       const { data: p } = await sb.from("products").select("stock").eq("id", i.product_id).single();
       if (p) await sb.from("products").update({ stock: n(p.stock) + n(i.qty) }).eq("id", i.product_id);
+      lots = restoreFifo(lots, i.product_id, n(i.qty), n(i.cost), return_no);
       await sb.from("stock_movements").insert({ product_id: i.product_id, branch_id: sale.branch_id, type: "Sales Return", qty: n(i.qty), ref: return_no });
     }
+    if ((items || []).length) await saveLots(lots);
     await logAudit("Sales Return", `${return_no} for ${sale.invoice_no} — ${money(amount)}`);
     setSaving(false); setOpen(false); setSaleId(""); setAmount("");
     toast(`Return ${return_no} processed and stock restored.`);

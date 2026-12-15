@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Banknote, Clock, CreditCard, Minus, Pause, Play, Plus, Search, ShoppingCart, Trash2, Wallet } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { getSetting, logAudit, setSetting, useTable } from "@/lib/data";
+import { buildLotSummary, consumeFifo, getLots, saveLots } from "@/lib/fifo";
 import { docNo, money, n, round2 } from "@/lib/utils";
 import { useBranch } from "@/components/Shell";
 import { Button, Card, Field, Input, Modal, PageHeader, SchemaBanner, Select, useToast } from "@/components/ui";
@@ -31,14 +32,18 @@ export default function PosPage() {
   const [useAdvance, setUseAdvance] = useState(false);
   const [saving, setSaving] = useState(false);
   const [held, setHeld] = useState(null);
+  const [lots, setLots] = useState([]);
 
   useEffect(() => {
     getSetting("org", { tax_rate: 0 }).then((o) => setTaxRate(n(o?.tax_rate ?? 0)));
     getSetting("party_ledger", { customer_advances: {}, supplier_advances: {}, entries: [] }).then((v) => {
       if (v && typeof v === "object") setLedger({ customer_advances: v.customer_advances || {}, supplier_advances: v.supplier_advances || {}, entries: Array.isArray(v.entries) ? v.entries : [] });
     });
+    getLots().then(setLots);
     try { const h = localStorage.getItem("xona_hold"); if (h) setHeld(JSON.parse(h)); } catch {}
   }, []);
+
+  const lotMap = useMemo(() => buildLotSummary(lots), [lots]);
 
   const custAdvance = customerId ? round2(n(ledger.customer_advances?.[customerId])) : 0;
 
@@ -100,9 +105,17 @@ export default function PosPage() {
       cashier_name: localStorage.getItem("xona_profile_name") || "Admin",
     }).select().single();
     if (error) { setSaving(false); return toast(error.message, "error"); }
-    const items = cart.map((i) => ({ sale_id: sale.id, product_id: i.id, product_name: i.name, price: n(i.price), cost: i.cost, qty: i.qty, line_total: itemCalc(i).net }));
+    let workingLots = await getLots();
+    const items = cart.map((i) => {
+      const fresh = prodQ.rows.find((p) => p.id === i.id) || { id: i.id, cost: i.cost, stock: i.stock };
+      const fifo = consumeFifo(workingLots, fresh, i.qty);
+      workingLots = fifo.nextLots;
+      return { sale_id: sale.id, product_id: i.id, product_name: i.name, price: n(i.price), cost: fifo.unitCost, qty: i.qty, line_total: itemCalc(i).net };
+    });
     const { error: iErr } = await sb.from("sale_items").insert(items);
     if (iErr) { setSaving(false); return toast(iErr.message, "error"); }
+    await saveLots(workingLots);
+    setLots(workingLots);
     for (const i of cart) {
       const fresh = prodQ.rows.find((p) => p.id === i.id);
       await sb.from("products").update({ stock: n(fresh?.stock) - i.qty }).eq("id", i.id);
@@ -204,9 +217,10 @@ export default function PosPage() {
                   <div className="flex items-center gap-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13px] font-semibold text-slate-800 dark:text-slate-100">{i.name}</p>
-                      <div className="mt-0.5 flex items-center gap-1">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                         <span className="text-[11px] text-slate-400">Rate:</span>
                         <Input type="number" min="0" step="any" value={i.price} onChange={(e) => setItemPrice(i.id, e.target.value)} placeholder="0" className="!h-6 !w-20 px-1.5 text-right text-[11.5px] font-semibold" aria-label={`Rate for ${i.name}`} />
+                        <span className="tnum text-[10.5px] text-slate-400" title="Active FIFO lot cost">Cost: {money(lotMap.get(i.id)?.activeCost ?? i.cost)}</span>
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">

@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import EntityManager from "@/components/EntityManager";
 import { supabase } from "@/lib/supabase";
 import { logAudit, useTable } from "@/lib/data";
+import { getLots, reversePurchaseLots, saveLots } from "@/lib/fifo";
 import { docNo, fmtDate, money, n } from "@/lib/utils";
 import { statusBadge } from "@/components/ui";
 
@@ -23,6 +24,8 @@ export default function PurchaseReturnsPage() {
       if (p) await sb.from("products").update({ stock: Math.max(0, n(p.stock) - n(i.qty)) }).eq("id", i.product_id);
       await sb.from("stock_movements").insert({ product_id: i.product_id, branch_id: po.branch_id, type: "Purchase Return", qty: -n(i.qty), ref: row.return_no });
     }
+    const lots = await getLots();
+    await saveLots(reversePurchaseLots(lots, po.po_no, items || []));
     await logAudit("Purchase Return Stock-Out", `${row.return_no} against ${po.po_no}`);
   }
 
