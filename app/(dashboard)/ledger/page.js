@@ -64,7 +64,8 @@ export default function GeneralLedgerPage() {
         .filter((c) => !q || (c.name + " " + (c.phone || "") + " " + (c.email || "")).toLowerCase().includes(q))
         .map((c) => {
           const custSales = salesQ.rows.filter((s) => s.customer_id === c.id);
-          const due = round2(custSales.reduce((a, s) => a + Math.max(0, n(s.total) - n(s.amount_paid)), 0));
+          const custRet = retQ.rows.filter((r) => r.customer_id === c.id).reduce((a, r) => a + n(r.amount), 0);
+          const due = round2(Math.max(0, custSales.reduce((a, s) => a + Math.max(0, n(s.total) - n(s.amount_paid)), 0) - custRet));
           const adv = round2(n(ledger.customer_advances?.[c.id]));
           return { ...c, due, adv, count: custSales.length };
         });
@@ -73,11 +74,12 @@ export default function GeneralLedgerPage() {
       .filter((s) => !q || (s.name + " " + (s.phone || "") + " " + (s.email || "")).toLowerCase().includes(q))
       .map((s) => {
         const supPOs = poQ.rows.filter((p) => p.supplier_id === s.id);
-        const due = round2(supPOs.reduce((a, p) => a + Math.max(0, n(p.total) - n(p.amount_paid)), 0));
+        const supRet = poRetQ.rows.filter((r) => r.status === "Processed" && poMap.get(r.purchase_id)?.supplier_id === s.id).reduce((a, r) => a + n(r.amount), 0);
+        const due = round2(Math.max(0, supPOs.reduce((a, p) => a + Math.max(0, n(p.total) - n(p.amount_paid)), 0) - supRet));
         const adv = round2(n(ledger.supplier_advances?.[s.id]));
         return { ...s, due, adv, count: supPOs.length };
       });
-  }, [tab, partySearch, custQ.rows, supQ.rows, salesQ.rows, poQ.rows, ledger]);
+  }, [tab, partySearch, custQ.rows, supQ.rows, salesQ.rows, poQ.rows, retQ.rows, poRetQ.rows, poMap, ledger]);
 
   const selectedParty = tab === "customer" && partyId !== "all"
     ? custMap.get(partyId)
@@ -197,7 +199,7 @@ export default function GeneralLedgerPage() {
       poRetQ.rows
         .filter((r) => {
           const po = poMap.get(r.purchase_id);
-          return po && (partyId === "all" || po.supplier_id === partyId);
+          return r.status === "Processed" && po && (partyId === "all" || po.supplier_id === partyId);
         })
         .forEach((r) => {
           const po = poMap.get(r.purchase_id);

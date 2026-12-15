@@ -10,6 +10,7 @@ import { Badge, Button, Field, Input, Modal, Select, useToast } from "@/componen
 export default function SuppliersPage() {
   const toast = useToast();
   const poQ = useTable("purchases", (q) => q.order("created_at", { ascending: true }));
+  const poRetQ = useTable("purchase_returns", (q) => q.order("created_at", { ascending: false }));
   const [ledger, setLedger] = useState({ customer_advances: {}, supplier_advances: {}, entries: [] });
   const [paySup, setPaySup] = useState(null);
   const [ledgerSup, setLedgerSup] = useState(null);
@@ -24,16 +25,26 @@ export default function SuppliersPage() {
     });
   }, []);
 
+  const poMap = useMemo(() => new Map(poQ.rows.map((p) => [p.id, p])), [poQ.rows]);
   const totals = useMemo(() => {
     const m = new Map();
     poQ.rows.forEach((p) => {
-      const cur = m.get(p.supplier_id) || { purchases: 0, paid: 0 };
+      const cur = m.get(p.supplier_id) || { purchases: 0, paid: 0, returns: 0 };
       cur.purchases += n(p.total); cur.paid += n(p.amount_paid);
       m.set(p.supplier_id, cur);
     });
+    poRetQ.rows.forEach((r) => {
+      if (r.status !== "Processed") return;
+      const supId = poMap.get(r.purchase_id)?.supplier_id;
+      if (!supId) return;
+      const cur = m.get(supId) || { purchases: 0, paid: 0, returns: 0 };
+      cur.returns += n(r.amount);
+      m.set(supId, cur);
+    });
     return m;
-  }, [poQ.rows]);
-  const t = (id) => totals.get(id) || { purchases: 0, paid: 0 };
+  }, [poQ.rows, poRetQ.rows, poMap]);
+  const t = (id) => totals.get(id) || { purchases: 0, paid: 0, returns: 0 };
+  const dueOf = (id) => round2(Math.max(0, t(id).purchases - t(id).paid - t(id).returns));
   const advOf = (id) => round2(n(ledger.supplier_advances?.[id]));
 
   const unpaidPOs = useMemo(() => {
@@ -42,7 +53,7 @@ export default function SuppliersPage() {
   }, [poQ.rows, paySup]);
 
   function openPay(s) {
-    const due = round2(Math.max(0, t(s.id).purchases - t(s.id).paid));
+    const due = dueOf(s.id);
     setPaySup(s);
     setPayAmt(due > 0 ? String(due) : "");
     setPayMethod("Cash");
@@ -90,7 +101,19 @@ export default function SuppliersPage() {
     setSaving(false); setPaySup(null); poQ.reload();
   }
 
-  const supEntries = useMemo(() => ledgerSup ? ledger.entries.filter((e) => e.party_type === "supplier" && e.party_id === ledgerSup.id) : [], [ledger.entries, ledgerSup]);
+  const supEntries = useMemo(() => {
+    if (!ledgerSup) return [];
+    const base = ledger.entries.filter((e) => e.party_type === "supplier" && e.party_id === ledgerSup.id);
+    const rets = poRetQ.rows.filter((r) => r.status === "Processed" && poMap.get(r.purchase_id)?.supplier_id === ledgerSup.id).map((r) => ({
+      id: `pret-${r.id}`,
+      kind: "return",
+      method: r.return_no,
+      amount: n(r.amount),
+      note: r.reason || "Purchase Return",
+      created_at: r.created_at,
+    }));
+    return [...base, ...rets].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  }, [ledger.entries, poRetQ.rows, poMap, ledgerSup]);
 
   return (
     <>
@@ -120,14 +143,14 @@ export default function SuppliersPage() {
           { label: "Total Purchases", align: "right", render: (s) => money(t(s.id).purchases) },
           { label: "Total Paid", align: "right", render: (s) => money(t(s.id).paid) },
           { label: "Due / Advance", align: "right", render: (s) => {
-            const due = round2(Math.max(0, t(s.id).purchases - t(s.id).paid));
+            const due = dueOf(s.id);
             const adv = advOf(s.id);
             if (due > 0) return <span className="font-bold text-red-600">Due: {money(due)}</span>;
             if (adv > 0) return <span className="font-bold text-emerald-600">Adv: {money(adv)}</span>;
             return <span className="text-slate-400">PKR 0.00</span>;
           } },
           { label: "Status", render: (s) => {
-            const due = Math.max(0, t(s.id).purchases - t(s.id).paid);
+            const due = dueOf(s.id);
             const adv = advOf(s.id);
             return due > 0 ? <Badge tone="red">Due</Badge> : adv > 0 ? <Badge tone="indigo">Advance</Badge> : <Badge tone="green">Settled</Badge>;
           } },
@@ -136,7 +159,7 @@ export default function SuppliersPage() {
       <Modal open={!!paySup} onClose={() => setPaySup(null)} title="Pay Supplier / Advance" sub={paySup ? `${paySup.name} — settles unpaid POs first, extra is saved as Advance` : ""}>
         <form onSubmit={makePayment} className="space-y-4">
           <div className="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 text-sm dark:border-slate-700 dark:bg-slate-800/50">
-            <div className="flex justify-between"><span className="text-slate-500">Outstanding Payable</span><span className="tnum font-bold text-red-600">{paySup ? money(Math.max(0, t(paySup.id).purchases - t(paySup.id).paid)) : ""}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">Outstanding Payable</span><span className="tnum font-bold text-red-600">{paySup ? money(dueOf(paySup.id)) : ""}</span></div>
             <div className="flex justify-between"><span className="text-slate-500">Advance Paid to Supplier</span><span className="tnum font-bold text-emerald-600">{paySup ? money(advOf(paySup.id)) : ""}</span></div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -167,7 +190,7 @@ export default function SuppliersPage() {
             {supEntries.map((e) => (
               <div key={e.id} className="flex items-center justify-between gap-3 py-2.5">
                 <div>
-                  <p className="font-medium text-slate-800 dark:text-slate-100">{e.kind === "advance" ? "Advance Paid" : e.kind === "payment+advance" ? "PO Due + Advance Paid" : "PO Payment"} <span className="text-xs text-slate-400">({e.method})</span></p>
+                  <p className="font-medium text-slate-800 dark:text-slate-100">{e.kind === "return" ? "Purchase Return" : e.kind === "advance" ? "Advance Paid" : e.kind === "payment+advance" ? "PO Due + Advance Paid" : "PO Payment"} <span className="text-xs text-slate-400">({e.method})</span></p>
                   <p className="text-xs text-slate-400">{fmtDate(e.created_at, true)}{e.note ? ` • ${e.note}` : ""}</p>
                 </div>
                 <span className="tnum font-bold text-blue-600">−{money(e.amount)}</span>
