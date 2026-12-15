@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Banknote, BookOpen } from "lucide-react";
+import { Banknote, BookOpen, Scale } from "lucide-react";
 import EntityManager from "@/components/EntityManager";
 import { supabase } from "@/lib/supabase";
 import { getSetting, logAudit, setSetting, useTable } from "@/lib/data";
@@ -11,17 +11,21 @@ export default function SuppliersPage() {
   const toast = useToast();
   const poQ = useTable("purchases", (q) => q.order("created_at", { ascending: true }));
   const poRetQ = useTable("purchase_returns", (q) => q.order("created_at", { ascending: false }));
-  const [ledger, setLedger] = useState({ customer_advances: {}, supplier_advances: {}, entries: [] });
+  const [ledger, setLedger] = useState({ customer_advances: {}, supplier_advances: {}, opening_balances: { customer: {}, supplier: {} }, entries: [] });
   const [paySup, setPaySup] = useState(null);
   const [ledgerSup, setLedgerSup] = useState(null);
+  const [obSup, setObSup] = useState(null);
+  const [obAmt, setObAmt] = useState("");
+  const [obSide, setObSide] = useState("credit");
+  const [obDate, setObDate] = useState("");
   const [payAmt, setPayAmt] = useState("");
   const [payMethod, setPayMethod] = useState("Cash");
   const [payNote, setPayNote] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    getSetting("party_ledger", { customer_advances: {}, supplier_advances: {}, entries: [] }).then((v) => {
-      if (v && typeof v === "object") setLedger({ customer_advances: v.customer_advances || {}, supplier_advances: v.supplier_advances || {}, entries: Array.isArray(v.entries) ? v.entries : [] });
+    getSetting("party_ledger", { customer_advances: {}, supplier_advances: {}, opening_balances: { customer: {}, supplier: {} }, entries: [] }).then((v) => {
+      if (v && typeof v === "object") setLedger({ customer_advances: v.customer_advances || {}, supplier_advances: v.supplier_advances || {}, opening_balances: v.opening_balances || { customer: {}, supplier: {} }, entries: Array.isArray(v.entries) ? v.entries : [] });
     });
   }, []);
 
@@ -44,8 +48,18 @@ export default function SuppliersPage() {
     return m;
   }, [poQ.rows, poRetQ.rows, poMap]);
   const t = (id) => totals.get(id) || { purchases: 0, paid: 0, returns: 0 };
-  const dueOf = (id) => round2(Math.max(0, t(id).purchases - t(id).paid - t(id).returns));
-  const advOf = (id) => round2(n(ledger.supplier_advances?.[id]));
+  const obOf = (id) => ledger.opening_balances?.supplier?.[id] || null;
+  const obDueOf = (id) => {
+    const ob = obOf(id);
+    if (!ob || ob.side === "debit") return 0;
+    return round2(Math.max(0, n(ob.amount) - n(ob.settled)));
+  };
+  const obAdvOf = (id) => {
+    const ob = obOf(id);
+    return ob && ob.side === "debit" ? round2(n(ob.amount)) : 0;
+  };
+  const dueOf = (id) => round2(Math.max(0, t(id).purchases - t(id).paid - t(id).returns + obDueOf(id)));
+  const advOf = (id) => round2(n(ledger.supplier_advances?.[id]) + obAdvOf(id));
 
   const unpaidPOs = useMemo(() => {
     if (!paySup) return [];
@@ -67,6 +81,17 @@ export default function SuppliersPage() {
     if (totalAmt <= 0) return toast("Enter a valid amount.", "warn");
     setSaving(true);
     let rem = totalAmt;
+    let nextOb = { ...(ledger.opening_balances || { customer: {}, supplier: {} }) };
+    const supOb = nextOb.supplier?.[paySup.id];
+    if (supOb && supOb.side !== "debit" && n(supOb.amount) > n(supOb.settled) && rem > 0) {
+      const obDue = round2(n(supOb.amount) - n(supOb.settled));
+      const applyOb = Math.min(rem, obDue);
+      nextOb = {
+        ...nextOb,
+        supplier: { ...nextOb.supplier, [paySup.id]: { ...supOb, settled: round2(n(supOb.settled) + applyOb) } },
+      };
+      rem = round2(rem - applyOb);
+    }
     for (const po of unpaidPOs) {
       if (rem <= 0) break;
       const due = round2(n(po.total) - n(po.amount_paid));
@@ -75,7 +100,7 @@ export default function SuppliersPage() {
       await sb.from("purchases").update({ amount_paid: nextPaid }).eq("id", po.id);
       rem = round2(rem - apply);
     }
-    const prevAdv = advOf(paySup.id);
+    const prevAdv = n(ledger.supplier_advances?.[paySup.id]);
     const nextAdv = round2(prevAdv + rem);
     const entry = {
       id: Date.now().toString(36),
@@ -91,6 +116,7 @@ export default function SuppliersPage() {
     };
     const nextLedger = {
       ...ledger,
+      opening_balances: nextOb,
       supplier_advances: { ...ledger.supplier_advances, [paySup.id]: nextAdv },
       entries: [entry, ...ledger.entries].slice(0, 200),
     };
@@ -99,6 +125,32 @@ export default function SuppliersPage() {
     await logAudit("Supplier Payment", `Paid ${money(totalAmt)} to ${paySup.name}${rem > 0 ? ` (${money(rem)} as Advance)` : ""}`);
     toast(rem > 0 ? `Paid ${money(totalAmt)} (${money(rem)} recorded as Advance).` : `Payment of ${money(totalAmt)} recorded.`);
     setSaving(false); setPaySup(null); poQ.reload();
+  }
+
+  function openOb(s) {
+    const cur = obOf(s.id);
+    setObSup(s);
+    setObAmt(cur ? String(n(cur.amount)) : "");
+    setObSide(cur?.side || "credit");
+    setObDate(cur?.date || new Date().toISOString().slice(0, 10));
+  }
+
+  async function saveOb(e) {
+    e.preventDefault();
+    setSaving(true);
+    const amt = round2(Math.max(0, n(obAmt)));
+    const nextSupOb = { ...(ledger.opening_balances?.supplier || {}) };
+    if (amt <= 0) delete nextSupOb[obSup.id];
+    else nextSupOb[obSup.id] = { amount: amt, side: obSide, date: obDate || new Date().toISOString().slice(0, 10), settled: Math.min(amt, n(nextSupOb[obSup.id]?.settled)) };
+    const nextLedger = {
+      ...ledger,
+      opening_balances: { ...(ledger.opening_balances || {}), supplier: nextSupOb },
+    };
+    await setSetting("party_ledger", nextLedger);
+    setLedger(nextLedger);
+    await logAudit("Supplier Opening Balance", `${obSup.name}: ${money(amt)} (${obSide})`);
+    toast(`Opening balance saved for ${obSup.name}.`);
+    setSaving(false); setObSup(null);
   }
 
   const supEntries = useMemo(() => {
@@ -112,8 +164,17 @@ export default function SuppliersPage() {
       note: r.reason || "Purchase Return",
       created_at: r.created_at,
     }));
-    return [...base, ...rets].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-  }, [ledger.entries, poRetQ.rows, poMap, ledgerSup]);
+    const ob = obOf(ledgerSup.id);
+    const obList = ob && n(ob.amount) > 0 ? [{
+      id: `ob-${ledgerSup.id}`,
+      kind: "opening",
+      method: ob.side === "debit" ? "Advance" : "Payable",
+      amount: n(ob.amount),
+      note: "Opening Balance",
+      created_at: ob.date ? `${ob.date}T00:00:00` : new Date().toISOString(),
+    }] : [];
+    return [...base, ...rets, ...obList].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  }, [ledger.entries, ledger.opening_balances, poRetQ.rows, poMap, ledgerSup]);
 
   return (
     <>
@@ -131,6 +192,9 @@ export default function SuppliersPage() {
           <>
             <Button size="sm" variant="secondary" onClick={() => openPay(s)} className="h-7 px-2 text-[11.5px] text-blue-700 dark:text-blue-400" title="Pay due or advance">
               <Banknote className="h-3.5 w-3.5" /> Pay
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => openOb(s)} className="h-7 px-2 text-[11.5px]" title="Set opening balance">
+              <Scale className="h-3.5 w-3.5" />
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setLedgerSup(s)} className="h-7 px-2 text-[11.5px]" title="View payment & advance ledger">
               <BookOpen className="h-3.5 w-3.5" />
@@ -190,14 +254,37 @@ export default function SuppliersPage() {
             {supEntries.map((e) => (
               <div key={e.id} className="flex items-center justify-between gap-3 py-2.5">
                 <div>
-                  <p className="font-medium text-slate-800 dark:text-slate-100">{e.kind === "return" ? "Purchase Return" : e.kind === "advance" ? "Advance Paid" : e.kind === "payment+advance" ? "PO Due + Advance Paid" : "PO Payment"} <span className="text-xs text-slate-400">({e.method})</span></p>
+                  <p className="font-medium text-slate-800 dark:text-slate-100">{e.kind === "opening" ? "Opening Balance" : e.kind === "return" ? "Purchase Return" : e.kind === "advance" ? "Advance Paid" : e.kind === "payment+advance" ? "PO Due + Advance Paid" : "PO Payment"} <span className="text-xs text-slate-400">({e.method})</span></p>
                   <p className="text-xs text-slate-400">{fmtDate(e.created_at, true)}{e.note ? ` • ${e.note}` : ""}</p>
                 </div>
-                <span className="tnum font-bold text-blue-600">−{money(e.amount)}</span>
+                <span className={`tnum font-bold ${e.kind === "opening" ? "text-amber-600" : "text-blue-600"}`}>{e.kind === "opening" ? money(e.amount) : `−${money(e.amount)}`}</span>
               </div>
             ))}
           </div>
         )}
+      </Modal>
+
+      <Modal open={!!obSup} onClose={() => setObSup(null)} title="Supplier Opening Balance" sub={obSup ? `${obSup.name} — previous balance before using this system` : ""}>
+        <form onSubmit={saveOb} className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Opening Balance (PKR)">
+              <Input type="number" step="any" min="0" value={obAmt} onChange={(e) => setObAmt(e.target.value)} placeholder="0.00" autoFocus />
+            </Field>
+            <Field label="Balance Type">
+              <Select value={obSide} onChange={(e) => setObSide(e.target.value)}>
+                <option value="credit">Payable (You owe supplier)</option>
+                <option value="debit">Advance (Supplier owes you)</option>
+              </Select>
+            </Field>
+          </div>
+          <Field label="As of Date">
+            <Input type="date" value={obDate} onChange={(e) => setObDate(e.target.value)} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setObSup(null)}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save Opening Balance"}</Button>
+          </div>
+        </form>
       </Modal>
     </>
   );

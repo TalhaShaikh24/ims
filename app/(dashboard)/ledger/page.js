@@ -34,7 +34,7 @@ export default function GeneralLedgerPage() {
   const [typeFilter, setTypeFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [org, setOrg] = useState({ business_name: "IMS" });
-  const [ledger, setLedger] = useState({ customer_advances: {}, supplier_advances: {}, entries: [] });
+  const [ledger, setLedger] = useState({ customer_advances: {}, supplier_advances: {}, opening_balances: { customer: {}, supplier: {} }, entries: [] });
 
   const custQ = useTable("customers", (q) => q.order("name"));
   const supQ = useTable("suppliers", (q) => q.order("name"));
@@ -45,8 +45,8 @@ export default function GeneralLedgerPage() {
 
   useEffect(() => {
     getSetting("org", { business_name: "IMS" }).then((v) => v && setOrg(v));
-    getSetting("party_ledger", { customer_advances: {}, supplier_advances: {}, entries: [] }).then((v) => {
-      if (v && typeof v === "object") setLedger({ customer_advances: v.customer_advances || {}, supplier_advances: v.supplier_advances || {}, entries: Array.isArray(v.entries) ? v.entries : [] });
+    getSetting("party_ledger", { customer_advances: {}, supplier_advances: {}, opening_balances: { customer: {}, supplier: {} }, entries: [] }).then((v) => {
+      if (v && typeof v === "object") setLedger({ customer_advances: v.customer_advances || {}, supplier_advances: v.supplier_advances || {}, opening_balances: v.opening_balances || { customer: {}, supplier: {} }, entries: Array.isArray(v.entries) ? v.entries : [] });
     });
   }, []);
 
@@ -65,8 +65,11 @@ export default function GeneralLedgerPage() {
         .map((c) => {
           const custSales = salesQ.rows.filter((s) => s.customer_id === c.id);
           const custRet = retQ.rows.filter((r) => r.customer_id === c.id).reduce((a, r) => a + n(r.amount), 0);
-          const due = round2(Math.max(0, custSales.reduce((a, s) => a + Math.max(0, n(s.total) - n(s.amount_paid)), 0) - custRet));
-          const adv = round2(n(ledger.customer_advances?.[c.id]));
+          const ob = ledger.opening_balances?.customer?.[c.id];
+          const obDue = ob && ob.side !== "credit" ? Math.max(0, n(ob.amount) - n(ob.settled)) : 0;
+          const obAdv = ob && ob.side === "credit" ? n(ob.amount) : 0;
+          const due = round2(Math.max(0, custSales.reduce((a, s) => a + Math.max(0, n(s.total) - n(s.amount_paid)), 0) - custRet + obDue));
+          const adv = round2(n(ledger.customer_advances?.[c.id]) + obAdv);
           return { ...c, due, adv, count: custSales.length };
         });
     }
@@ -75,8 +78,11 @@ export default function GeneralLedgerPage() {
       .map((s) => {
         const supPOs = poQ.rows.filter((p) => p.supplier_id === s.id);
         const supRet = poRetQ.rows.filter((r) => r.status === "Processed" && poMap.get(r.purchase_id)?.supplier_id === s.id).reduce((a, r) => a + n(r.amount), 0);
-        const due = round2(Math.max(0, supPOs.reduce((a, p) => a + Math.max(0, n(p.total) - n(p.amount_paid)), 0) - supRet));
-        const adv = round2(n(ledger.supplier_advances?.[s.id]));
+        const ob = ledger.opening_balances?.supplier?.[s.id];
+        const obDue = ob && ob.side !== "debit" ? Math.max(0, n(ob.amount) - n(ob.settled)) : 0;
+        const obAdv = ob && ob.side === "debit" ? n(ob.amount) : 0;
+        const due = round2(Math.max(0, supPOs.reduce((a, p) => a + Math.max(0, n(p.total) - n(p.amount_paid)), 0) - supRet + obDue));
+        const adv = round2(n(ledger.supplier_advances?.[s.id]) + obAdv);
         return { ...s, due, adv, count: supPOs.length };
       });
   }, [tab, partySearch, custQ.rows, supQ.rows, salesQ.rows, poQ.rows, retQ.rows, poRetQ.rows, poMap, ledger]);
@@ -98,6 +104,22 @@ export default function GeneralLedgerPage() {
     let list = [];
 
     if (tab === "customer") {
+      Object.entries(ledger.opening_balances?.customer || {})
+        .filter(([id, ob]) => n(ob?.amount) > 0 && (partyId === "all" || id === partyId))
+        .forEach(([id, ob]) => {
+          list.push({
+            id: `cob-${id}`,
+            date: ob.date ? `${ob.date}T00:00:00` : "2000-01-01T00:00:00",
+            seq: 0,
+            ref: "OP-BAL",
+            party: custMap.get(id)?.name || "Customer",
+            kind: "opening",
+            typeLabel: "Opening Balance",
+            debit: ob.side !== "credit" ? round2(n(ob.amount)) : 0,
+            credit: ob.side === "credit" ? round2(n(ob.amount)) : 0,
+            note: ob.side === "credit" ? "Opening Advance" : "Opening Receivable",
+          });
+        });
       salesQ.rows
         .filter((s) => s.customer_id && byBranch(s) && (partyId === "all" || s.customer_id === partyId))
         .forEach((s) => {
@@ -164,6 +186,22 @@ export default function GeneralLedgerPage() {
           });
         });
     } else if (tab === "supplier") {
+      Object.entries(ledger.opening_balances?.supplier || {})
+        .filter(([id, ob]) => n(ob?.amount) > 0 && (partyId === "all" || id === partyId))
+        .forEach(([id, ob]) => {
+          list.push({
+            id: `sob-${id}`,
+            date: ob.date ? `${ob.date}T00:00:00` : "2000-01-01T00:00:00",
+            seq: 0,
+            ref: "OP-BAL",
+            party: supMap.get(id)?.name || "Supplier",
+            kind: "opening",
+            typeLabel: "Opening Balance",
+            debit: ob.side === "debit" ? round2(n(ob.amount)) : 0,
+            credit: ob.side !== "debit" ? round2(n(ob.amount)) : 0,
+            note: ob.side === "debit" ? "Opening Advance" : "Opening Payable",
+          });
+        });
       poQ.rows
         .filter((p) => p.supplier_id && byBranch(p) && (partyId === "all" || p.supplier_id === partyId))
         .forEach((p) => {
@@ -283,17 +321,41 @@ export default function GeneralLedgerPage() {
         });
     }
 
+    let bfNet = 0;
+    if (preset !== "all") {
+      const prior = list.filter((x) => new Date(x.date) < range.from);
+      bfNet = round2(prior.reduce((a, x) => tab === "supplier" ? a + x.credit - x.debit : a + x.debit - x.credit, 0));
+    }
+
     list = list
       .filter((x) => preset === "all" || inRange(x.date, range))
       .filter((x) => typeFilter === "all" || x.kind === typeFilter)
       .filter((x) => !search.trim() || (x.ref + " " + x.party + " " + x.typeLabel + " " + x.note).toLowerCase().includes(search.toLowerCase()))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime() || (a.seq || 0) - (b.seq || 0));
 
-    let running = 0;
+    let running = bfNet;
     const withBal = list.map((x) => {
       running = tab === "supplier" ? round2(running + x.credit - x.debit) : round2(running + x.debit - x.credit);
       return { ...x, balance: running };
     });
+
+    if (preset !== "all" && bfNet !== 0 && typeFilter === "all" && !search.trim()) {
+      const bfDebit = tab === "supplier" ? (bfNet < 0 ? Math.abs(bfNet) : 0) : (bfNet > 0 ? bfNet : 0);
+      const bfCredit = tab === "supplier" ? (bfNet > 0 ? bfNet : 0) : (bfNet < 0 ? Math.abs(bfNet) : 0);
+      withBal.unshift({
+        id: "bf-opening",
+        date: range.from.toISOString(),
+        seq: -1,
+        ref: "B/F",
+        party: selectedParty ? selectedParty.name : "Brought Forward",
+        kind: "opening",
+        typeLabel: "Opening Balance (B/F)",
+        debit: round2(bfDebit),
+        credit: round2(bfCredit),
+        note: "Balance before selected period",
+        balance: bfNet,
+      });
+    }
 
     const td = round2(withBal.reduce((a, x) => a + x.debit, 0));
     const tc = round2(withBal.reduce((a, x) => a + x.credit, 0));

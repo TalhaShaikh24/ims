@@ -98,7 +98,10 @@ export default function InvoicePage({ params }) {
         (prods || []).forEach((p) => { if (p.description) dm[p.id] = p.description; });
         setDescMap(dm);
       }
-      setPrevBalance(round2((prevSales || []).reduce((a, x) => a + Math.max(0, n(x.total) - n(x.amount_paid)), 0)));
+      const partyLedger = await getSetting("party_ledger", {});
+      const custOb = s.customer_id ? partyLedger?.opening_balances?.customer?.[s.customer_id] : null;
+      const obDue = custOb && custOb.side !== "credit" ? Math.max(0, n(custOb.amount) - n(custOb.settled)) : 0;
+      setPrevBalance(round2((prevSales || []).reduce((a, x) => a + Math.max(0, n(x.total) - n(x.amount_paid)), 0) + obDue));
       setItems(its || []); setCustomer(cust); setBranch(br);
       setOrg(await getSetting("org", { business_name: "IMS" }));
       setReceipt(await getSetting("receipt", {}));
