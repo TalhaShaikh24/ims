@@ -53,6 +53,7 @@ body { @apply bg-[#F1F5F9] text-slate-700 antialiased dark:bg-[#090D16] dark:tex
   @page { size: A4 portrait; margin: 10mm; }
   @page quarter { size: A6 landscape; margin: 4mm; }
   @page half { size: A5 landscape; margin: 5mm; }
+  @page thermal { size: 80mm auto; margin: 2mm; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
   html, body { background: #ffffff !important; color: #0f172a !important; margin: 0 !important; padding: 0 !important; }
   body * { visibility: hidden; }
@@ -99,6 +100,19 @@ body { @apply bg-[#F1F5F9] text-slate-700 antialiased dark:bg-[#090D16] dark:tex
   .print-area.print-half-a4 th,
   .print-area.print-half-a4 td {
     border-radius: 0 !important;
+  }
+  .print-area.print-thermal {
+    page: thermal;
+    position: static !important;
+    width: 76mm !important;
+    max-width: 76mm !important;
+    padding: 1mm !important;
+    margin: 0 auto !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
   }
   .no-print { display: none !important; }
 }

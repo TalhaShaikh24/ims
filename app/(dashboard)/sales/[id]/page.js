@@ -54,7 +54,20 @@ export default function InvoicePage({ params }) {
   const [receipt, setReceipt] = useState({});
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [printMode, setPrintMode] = useState("thermal");
   const autoPrinted = useRef(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("ims_invoice_print_mode");
+      if (saved === "half-a4" || saved === "thermal") setPrintMode(saved);
+    } catch {}
+  }, []);
+
+  function changePrintMode(mode) {
+    setPrintMode(mode);
+    try { localStorage.setItem("ims_invoice_print_mode", mode); } catch {}
+  }
 
   useEffect(() => {
     if (loading || !sale || autoPrinted.current) return;
@@ -105,12 +118,90 @@ export default function InvoicePage({ params }) {
     <div className="page-in">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 no-print">
         <Link href="/sales" className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 transition hover:text-blue-600"><ArrowLeft className="h-4 w-4" /> Back to Sales Invoices</Link>
-        <div className="flex items-center gap-2">
-          <span className="hidden text-xs text-slate-400 sm:inline">Print format: Half A4 (Compact)</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+            <button
+              type="button"
+              onClick={() => changePrintMode("thermal")}
+              className={`rounded-md px-2.5 py-1 font-semibold transition ${printMode === "thermal" ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "text-slate-600 hover:text-slate-900 dark:text-slate-300"}`}
+            >
+              Thermal (80mm)
+            </button>
+            <button
+              type="button"
+              onClick={() => changePrintMode("half-a4")}
+              className={`rounded-md px-2.5 py-1 font-semibold transition ${printMode === "half-a4" ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "text-slate-600 hover:text-slate-900 dark:text-slate-300"}`}
+            >
+              Half A4
+            </button>
+          </div>
           <Button onClick={() => window.print()}><Printer className="h-4 w-4" /> Print Invoice</Button>
         </div>
       </div>
 
+      {printMode === "thermal" ? (
+        <Card className="print-area print-thermal mx-auto w-full max-w-[320px] bg-white p-3.5 font-mono text-[11px] leading-tight text-slate-900 print:rounded-none print:p-0 print:text-[10px] print:text-black">
+          <div className="border-b border-dashed border-slate-400 pb-2 text-center">
+            <p className="text-[14px] font-extrabold uppercase tracking-tight text-black print:text-[13px]">{org.business_name || "IMS"}</p>
+            {addressLine && <p className="mt-0.5 text-[10px] text-slate-700 print:text-[9px] print:text-black">{addressLine}</p>}
+            {phoneLine && <p className="text-[10px] text-slate-700 print:text-[9px] print:text-black">Tel: {phoneLine}</p>}
+            <p className="mt-1 inline-block border border-slate-700 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-black">Sales Invoice</p>
+          </div>
+
+          <div className="space-y-0.5 border-b border-dashed border-slate-400 py-1.5 text-[10.5px] print:text-[9.5px]">
+            <div className="flex justify-between gap-2"><span>SerialNo:</span><strong className="font-bold">{sale.invoice_no}</strong></div>
+            <div className="flex justify-between gap-2"><span>Date:</span><span>{fmtShortDate(sale.created_at)} {fmtShortTime(sale.created_at)}</span></div>
+            <div className="flex justify-between gap-2"><span>Type:</span><strong className="uppercase">{sale.payment_method}</strong></div>
+            <div className="flex justify-between gap-2"><span>To:</span><strong className="truncate text-right">{customer?.name || "Walk-in Customer"}</strong></div>
+            {receipt.show_cashier !== false && <div className="flex justify-between gap-2"><span>User:</span><span>{sale.cashier_name || "Admin"}</span></div>}
+          </div>
+
+          <table className="w-full border-collapse border-b border-dashed border-slate-400 text-[10.5px] print:text-[9.5px]">
+            <thead>
+              <tr className="border-b border-slate-400 text-[9.5px] font-bold uppercase">
+                <th className="py-1 text-left">Item</th>
+                <th className="py-1 text-center">Qty</th>
+                <th className="py-1 text-right">Rate</th>
+                <th className="py-1 text-right">Amt</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-dotted divide-slate-300">
+              {items.map((i, idx) => (
+                <tr key={i.id}>
+                  <td className="py-1 pr-1 align-top">
+                    <div className="font-semibold text-black">{idx + 1}. {i.product_name}</div>
+                    {descMap[i.product_id] && <div className="text-[9px] text-slate-600 print:text-black">{descMap[i.product_id]}</div>}
+                  </td>
+                  <td className="tnum py-1 text-center align-top">{n(i.qty)}</td>
+                  <td className="tnum py-1 text-right align-top">{n(i.price).toFixed(0)}</td>
+                  <td className="tnum py-1 text-right align-top font-bold">{n(i.line_total ?? n(i.price) * n(i.qty)).toFixed(0)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="space-y-0.5 border-b border-dashed border-slate-400 py-1.5 text-[10.5px] print:text-[9.5px]">
+            {n(sale.discount) > 0 && <div className="flex justify-between"><span>Discount</span><span className="tnum">−{money(sale.discount)}</span></div>}
+            {receipt.show_tax !== false && n(sale.tax_amount) > 0 && <div className="flex justify-between"><span>Tax ({n(sale.tax_rate)}%)</span><span className="tnum">{money(sale.tax_amount)}</span></div>}
+            <div className="flex justify-between text-[12px] font-extrabold text-black print:text-[11px]"><span>Inv Amount</span><span className="tnum">{money(sale.total)}</span></div>
+            <div className="flex justify-between"><span>Paid</span><span className="tnum">{money(sale.amount_paid)}</span></div>
+            <div className="flex justify-between"><span>Previous Balance</span><span className="tnum">{money(prevBalance)}</span></div>
+            <div className="flex justify-between border-t border-slate-400 pt-0.5 font-bold text-black"><span>Remaining Balance</span><span className="tnum">{money(remainingBalance)}</span></div>
+          </div>
+
+          <div className="space-y-0.5 border-b border-dashed border-slate-400 py-1.5 text-[9.5px] print:text-[8.5px]">
+            <p><strong className="font-bold">In words:</strong> <span className="capitalize">{numToWords(sale.total)}</span></p>
+            {receipt.sale_policy && <p><strong className="font-bold">Sale Policy:</strong> {receipt.sale_policy}</p>}
+            {receipt.instructions && <p><strong className="font-bold">Instructions:</strong> {receipt.instructions}</p>}
+            {receipt.footer && <p className="pt-0.5 text-center font-medium">{receipt.footer}</p>}
+          </div>
+
+          <div className="pt-1.5 text-center text-[8.5px] text-slate-600 print:text-[8px] print:text-black">
+            <p>Software by <strong>Talha Shaikh</strong></p>
+            <p>talhashaikh.com • +923053591906</p>
+          </div>
+        </Card>
+      ) : (
       <Card className="print-area print-half-a4 mx-auto max-w-3xl p-4 text-slate-800 dark:text-slate-100 print:rounded-none print:bg-white print:p-2 print:text-slate-800">
         {/* Minimal IMS Header — Left business info, Right pinned invoice badge & date */}
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-1.5 dark:border-slate-800 print:border-slate-400 print:pb-1">
@@ -214,6 +305,7 @@ export default function InvoicePage({ params }) {
           <span>talhashaikh.com • +923053591906</span>
         </div>
       </Card>
+      )}
     </div>
   );
 }
