@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { BookOpen, Copy, Download, Mail, MessageCircle, Printer, Search, Users } from "lucide-react";
 import { getSetting, useTable } from "@/lib/data";
 import { dateRange, downloadCSV, fmtDate, inRange, money, n, round2 } from "@/lib/utils";
@@ -39,8 +40,10 @@ export default function GeneralLedgerPage() {
   const custQ = useTable("customers", (q) => q.order("name"));
   const supQ = useTable("suppliers", (q) => q.order("name"));
   const salesQ = useTable("sales", (q) => q.order("created_at", { ascending: true }));
+  const saleItemsQ = useTable("sale_items");
   const retQ = useTable("sales_returns", (q) => q.order("created_at", { ascending: true }));
   const poQ = useTable("purchases", (q) => q.order("created_at", { ascending: true }));
+  const poItemsQ = useTable("purchase_items");
   const poRetQ = useTable("purchase_returns", (q) => q.order("created_at", { ascending: true }));
 
   useEffect(() => {
@@ -54,6 +57,24 @@ export default function GeneralLedgerPage() {
   const supMap = useMemo(() => new Map(supQ.rows.map((s) => [s.id, s])), [supQ.rows]);
   const saleMap = useMemo(() => new Map(salesQ.rows.map((s) => [s.id, s])), [salesQ.rows]);
   const poMap = useMemo(() => new Map(poQ.rows.map((p) => [p.id, p])), [poQ.rows]);
+  const saleItemsMap = useMemo(() => {
+    const m = new Map();
+    saleItemsQ.rows.forEach((i) => {
+      const list = m.get(i.sale_id) || [];
+      list.push(`${i.product_name} (${n(i.qty)}×${n(i.price)})`);
+      m.set(i.sale_id, list);
+    });
+    return m;
+  }, [saleItemsQ.rows]);
+  const poItemsMap = useMemo(() => {
+    const m = new Map();
+    poItemsQ.rows.forEach((i) => {
+      const list = m.get(i.purchase_id) || [];
+      list.push(`${i.product_name} (${n(i.qty)}×${n(i.unit_cost)})`);
+      m.set(i.purchase_id, list);
+    });
+    return m;
+  }, [poItemsQ.rows]);
 
   // Precompute net due/advance per customer & supplier for the 4-col party list
   const partyList = useMemo(() => {
@@ -126,6 +147,7 @@ export default function GeneralLedgerPage() {
           const pName = custMap.get(s.customer_id)?.name || "Customer";
           list.push({
             id: `sale-${s.id}`,
+            saleId: s.id,
             date: s.created_at,
             seq: 1,
             ref: s.invoice_no,
@@ -135,6 +157,7 @@ export default function GeneralLedgerPage() {
             debit: round2(n(s.total)),
             credit: 0,
             note: s.status,
+            itemsText: (saleItemsMap.get(s.id) || []).join(", "),
           });
           if (n(s.amount_paid) > 0) {
             list.push({
@@ -217,6 +240,7 @@ export default function GeneralLedgerPage() {
             debit: 0,
             credit: round2(n(p.total)),
             note: p.status,
+            itemsText: (poItemsMap.get(p.id) || []).join(", "),
           });
           if (n(p.amount_paid) > 0) {
             list.push({
@@ -277,6 +301,7 @@ export default function GeneralLedgerPage() {
         .forEach((s) => {
           list.push({
             id: `walk-${s.id}`,
+            saleId: s.id,
             date: s.created_at,
             seq: 1,
             ref: s.invoice_no,
@@ -286,6 +311,7 @@ export default function GeneralLedgerPage() {
             debit: round2(n(s.total)),
             credit: 0,
             note: s.status,
+            itemsText: (saleItemsMap.get(s.id) || []).join(", "),
           });
           if (n(s.amount_paid) > 0) {
             list.push({
@@ -330,7 +356,7 @@ export default function GeneralLedgerPage() {
     list = list
       .filter((x) => preset === "all" || inRange(x.date, range))
       .filter((x) => typeFilter === "all" || x.kind === typeFilter)
-      .filter((x) => !search.trim() || (x.ref + " " + x.party + " " + x.typeLabel + " " + x.note).toLowerCase().includes(search.toLowerCase()))
+      .filter((x) => !search.trim() || (x.ref + " " + x.party + " " + x.typeLabel + " " + x.note + " " + (x.itemsText || "")).toLowerCase().includes(search.toLowerCase()))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime() || (a.seq || 0) - (b.seq || 0));
 
     let running = bfNet;
@@ -376,7 +402,7 @@ export default function GeneralLedgerPage() {
       netBalance: tab === "supplier" ? round2(tc - td) : round2(td - tc),
       totalAdvance: adv,
     };
-  }, [tab, partyId, preset, fromDate, toDate, typeFilter, search, branchId, salesQ.rows, retQ.rows, poQ.rows, poRetQ.rows, ledger, custMap, supMap, saleMap, poMap]);
+  }, [tab, partyId, preset, fromDate, toDate, typeFilter, search, branchId, salesQ.rows, retQ.rows, poQ.rows, poRetQ.rows, ledger, custMap, supMap, saleMap, poMap, saleItemsMap, poItemsMap]);
 
   const periodLabel = preset === "custom"
     ? `${fromDate || "Start"} to ${toDate || "Today"}`
@@ -590,9 +616,14 @@ export default function GeneralLedgerPage() {
                     {rows.map((r) => (
                       <tr key={r.id} className="transition hover:bg-blue-50/35 dark:hover:bg-slate-800/50">
                         <td className="px-3.5 py-2 text-slate-500">{fmtDate(r.date)}</td>
-                        <td className="px-3.5 py-2 font-semibold text-blue-600 dark:text-blue-400">{r.ref}</td>
+                        <td className="px-3.5 py-2 font-semibold text-blue-600 dark:text-blue-400">
+                          {r.saleId ? <Link href={`/sales/${r.saleId}`} className="hover:underline">{r.ref}</Link> : r.ref}
+                        </td>
                         {partyId === "all" && tab !== "walkin" && <td className="px-3.5 py-2 font-medium text-slate-800 dark:text-slate-100">{r.party}</td>}
-                        <td className="px-3.5 py-2 text-slate-500">{r.typeLabel}{r.note ? ` • ${r.note}` : ""}</td>
+                        <td className="px-3.5 py-2 text-slate-500">
+                          <div>{r.typeLabel}{r.note ? ` • ${r.note}` : ""}</div>
+                          {r.itemsText && <p className="mt-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 print:text-[9.5px] print:text-slate-700">{r.itemsText}</p>}
+                        </td>
                         <td className="tnum px-3.5 py-2 text-right font-medium text-slate-800 dark:text-slate-100">{r.debit > 0 ? money(r.debit) : "—"}</td>
                         <td className="tnum px-3.5 py-2 text-right font-medium text-emerald-600">{r.credit > 0 ? money(r.credit) : "—"}</td>
                         <td className="tnum px-3.5 py-2 text-right font-bold">
