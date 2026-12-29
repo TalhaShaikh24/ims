@@ -51,7 +51,7 @@ body { @apply bg-[#F1F5F9] text-slate-700 antialiased dark:bg-[#090D16] dark:tex
 
 @media print {
   @page { size: A4 portrait; margin: 10mm; }
-  @page quarter { size: A6 landscape; margin: 4mm; }
+  @page quarter { size: A6 landscape; margin: 3mm; }
   @page half { size: A5 landscape; margin: 5mm; }
   @page thermal { size: 80mm auto; margin: 2mm; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -86,19 +86,19 @@ body { @apply bg-[#F1F5F9] text-slate-700 antialiased dark:bg-[#090D16] dark:tex
     padding: 0 !important;
     margin: 0 !important;
   }
-  .print-area.print-half-a4 {
-    page: half;
+  .print-area.print-quarter-a4 {
+    page: quarter;
     position: static !important;
     width: 100% !important;
-    max-width: 100% !important;
+    max-width: 142mm !important;
     padding: 0 !important;
     margin: 0 !important;
     background: #ffffff !important;
     border-radius: 0 !important;
   }
-  .print-area.print-half-a4 table,
-  .print-area.print-half-a4 th,
-  .print-area.print-half-a4 td {
+  .print-area.print-quarter-a4 table,
+  .print-area.print-quarter-a4 th,
+  .print-area.print-quarter-a4 td {
     border-radius: 0 !important;
   }
   .print-area.print-thermal {
